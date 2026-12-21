@@ -11,7 +11,19 @@ import { AutoRefresh } from "./auto-refresh";
 export default function ApplicationStatusPage({ params }: PageProps<"/apply/[id]">) {
   return (
     <div className="mx-auto max-w-2xl px-5 py-10">
-      <Suspense fallback={<div className="h-80 animate-pulse rounded-xl bg-zinc-100" />}>
+      <Suspense
+        fallback={
+          <Card>
+            <div className="flex items-start gap-3 p-6">
+              <Spinner className="mt-1 text-indigo-600" />
+              <div>
+                <p className="font-medium text-zinc-900">Reviewing your application</p>
+                <p className="mt-1 text-sm text-zinc-500">Reading your documents and checking eligibility…</p>
+              </div>
+            </div>
+          </Card>
+        }
+      >
         <StatusView params={params} />
       </Suspense>
     </div>
