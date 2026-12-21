@@ -1,0 +1,115 @@
+# InsureFlow
+
+**AI reads the documents. Versioned rules decide. Underwriters approve.**
+
+InsureFlow automates the path from a startup's insurance application to a quote, for Technology E&O and Cyber coverage. Clean submissions are quoted with no human touch. Risky ones land in an underwriter's queue with the evidence and the reasons already laid out.
+
+> Portfolio project. Companies, rates and the carrier are fictional; nothing here is an offer of insurance.
+
+## The workflow
+
+```mermaid
+flowchart LR
+  A[Applicant submits<br/>form + PDF] --> B[AI extraction<br/>facts + citations]
+  B --> C[Validate & screen<br/>citations, sanctions, duplicates]
+  C --> D[Rules + rating<br/>deterministic, versioned]
+  D -->|clean| Q[Quote issued<br/>PDF + email]
+  D -->|referred| U[Underwriter review]
+  D -->|out of appetite| X[Declined + email]
+  U -->|approve| Q
+  U -->|decline| X
+```
+
+| Step | Who decides | What happens |
+|---|---|---|
+| Submit | Applicant | Form and PDF upload. A client-generated idempotency key means a double-submit creates one submission. |
+| Extract | **AI (suggests only)** | The LLM returns each fact with a confidence score and a verbatim quote. Every quote is checked against the document; a quote that can't be found caps confidence at 50%, forcing human review. |
+| Screen | Code | A simulated sanctions-screening API (with timeouts, bounded retries and backoff) and a duplicate check on the company domain. |
+| Rules | Code | Pure eligibility rules: **auto-quote**, **refer** or **decline**, always with human-readable reasons. |
+| Rate | Code | A pure rating engine with banded revenue exposure and multiplicative factors. Every quote stores the rating-plan version it used. |
+| Review | **Underwriter** | Document and extracted facts side by side. Clicking a fact highlights its source; editing a fact re-rates instantly in the browser, using the same code the server runs. |
+| Quote | Code | Approval issues a quote PDF and queues an email in the same transaction (transactional outbox), so a quote is issued and emailed exactly once. |
+
+## Architecture
+
+One Next.js app (TypeScript, App Router) with four outside services:
+
+```
+src/
+  domain/        pure TypeScript: schemas, rules, rating, state machine (no I/O, fully unit-tested)
+  server/        workflow commands, extraction, screening, email outbox, queries
+  db/            Drizzle schema + driver selection (Postgres or embedded PGlite)
+  app/           pages, server actions, PDF routes
+  lib/           PDF rendering, formatting, sample submission packets
+drizzle/         SQL migrations (applied automatically on startup)
+```
+
+| Concern | Choice |
+|---|---|
+| UI | Next.js 16, React 19, Tailwind CSS 4 |
+| Database | Postgres via Drizzle ORM. Locally, embedded PGlite so `npm run dev` needs no setup |
+| AI | Vercel AI SDK with Zod structured output (OpenAI by default; provider is swappable) |
+| Email | Resend, behind an outbox table |
+| PDFs | `unpdf` to read submissions, `pdf-lib` to render quotes |
+
+### Data model
+
+| Table | Purpose |
+|---|---|
+| `submissions` | Applicant, requested coverage, status, latest rules and indicative rating |
+| `documents` | Uploaded PDFs and their extracted page text |
+| `extractions` | One row per fact: AI value, confidence, source quote, page, and any underwriter override |
+| `rating_tables` | Versioned rating plans (`v1.1`, `v1.2`) |
+| `quotes` | Premium, itemized breakdown, rating version, input snapshot, PDF. `UNIQUE(submission_id)` |
+| `audit_events` | Append-only log of every action, by system, AI, applicant or underwriter |
+| `email_outbox` | Emails written in the same transaction as the decision, delivered after commit |
+
+## Design decisions
+
+- **The AI never makes a decision.** It extracts and cites. Eligibility and price come from deterministic code, so every outcome is explainable and reproducible.
+- **Citations are verified, not trusted.** A hallucinated value can't pass silently: if its quote isn't in the document, it's routed to a human.
+- **Status changes are compare-and-set.** `UPDATE … WHERE status = :expected` means two underwriters (or a retried job) can't both approve, and the database's unique constraint on `quotes.submission_id` backs that up.
+- **Rating is reproducible.** Quotes store the rating-plan version and a snapshot of every input. Old quotes can be re-derived after rates change.
+- **The same rules run in the browser and on the server.** The domain layer has no I/O, so the review screen previews the effect of an edit instantly, and the server recomputes authoritatively on save.
+- **Side effects happen after commit.** Emails go through an outbox, so a rolled-back approval never sends a quote.
+
+## Run it locally
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. On first load the app creates an embedded database under `.data/` and processes five sample submissions. **Reset demo** in the header restores that state.
+
+Optional configuration lives in `.env.local` (see `.env.example`):
+
+| Variable | Without it |
+|---|---|
+| `OPENAI_API_KEY` | A deterministic heuristic extractor runs instead of the LLM |
+| `DATABASE_URL` | Embedded PGlite is used |
+| `RESEND_API_KEY` | Emails are recorded in the outbox as `logged` instead of sent |
+
+## Demo script (about 2 minutes)
+
+1. **Queue** (`/underwriting`): two submissions were auto-quoted and one declined with no human touch. Two were referred, each with its reasons.
+2. **Carebridge Health AI**: referred for low-confidence headcount, PHI without SOC 2, and a prior claim. Click *Employees* to see the source sentence highlighted. Press `E` and correct the value: the low-confidence referral disappears. Start typing a new revenue and watch the premium re-rate before you save.
+3. Press `A`, add a note, press `Enter`: the quote PDF is issued, the email is queued, and the audit log shows who accepted which referrals.
+4. **Applicant portal** (`/apply`): choose *Use* on Northpine Payments and submit. It's quoted straight-through in seconds.
+
+Keyboard: `J`/`K` move, `Enter` open, `E` edit, `A` approve, `D` decline, `Esc` cancel.
+
+## Tests
+
+```bash
+npm test         # rules, rating, state machine, extraction, citation verification
+npm run typecheck
+npm run lint
+```
+
+## Next steps
+
+- Bind and issue: a policy number, declarations page and a self-serve certificate of insurance (COI) in the applicant portal
+- Background queue (pg-boss) for extraction retries instead of `after()`
+- An extraction eval set with per-field accuracy tracked over time
+- Auth and roles; S3 for documents

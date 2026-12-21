@@ -1,0 +1,41 @@
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import Link from "next/link";
+import { Suspense } from "react";
+import { ActiveNavLinks, NavLinks, ResetDemoButton } from "@/components/nav";
+import "./globals.css";
+
+const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+
+export const metadata: Metadata = {
+  title: "InsureFlow — AI-assisted underwriting",
+  description: "AI reads the documents. Versioned rules decide. Underwriters approve.",
+};
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col">
+        <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur">
+          <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-6 px-5">
+            <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+              <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white">IF</span>
+              InsureFlow
+            </Link>
+            <Suspense fallback={<NavLinks pathname="" />}>
+              <ActiveNavLinks />
+            </Suspense>
+            <div className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
+              <span className="hidden sm:inline">
+                Demo carrier · illustrative rates
+              </span>
+              <ResetDemoButton />
+            </div>
+          </div>
+        </header>
+        <main className="flex-1">{children}</main>
+      </body>
+    </html>
+  );
+}

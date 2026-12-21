@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: #f7f7f8;
+  color: #18181b;
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Citation highlight in the document viewer */
+mark.cite {
+  background: #fef3c7;
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px #fde68a;
+}
+mark.cite-active {
+  background: #c7d2fe;
+  box-shadow: 0 0 0 2px #818cf8;
+}
+
+@keyframes pulse-row {
+  from {
+    background: #eef2ff;
+  }
+  to {
+    background: transparent;
+  }
+}
+.flash {
+  animation: pulse-row 1.2s ease-out;
+}

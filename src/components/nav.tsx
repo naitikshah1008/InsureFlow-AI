@@ -1,0 +1,55 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useTransition } from "react";
+import { resetDemoAction } from "@/app/actions";
+import { Spinner, cx } from "./ui";
+
+const LINKS = [
+  { href: "/underwriting", label: "Underwriting queue" },
+  { href: "/apply", label: "Applicant portal" },
+];
+
+export function ActiveNavLinks() {
+  return <NavLinks pathname={usePathname()} />;
+}
+
+export function NavLinks({ pathname }: { pathname: string }) {
+  return (
+    <nav className="flex items-center gap-1 text-sm">
+      {LINKS.map((l) => {
+        const active = pathname.startsWith(l.href);
+        return (
+          <Link
+            key={l.href}
+            href={l.href}
+            className={cx(
+              "rounded-md px-2.5 py-1 transition-colors",
+              active ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-500 hover:text-zinc-900",
+            )}
+          >
+            {l.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function ResetDemoButton() {
+  const [pending, start] = useTransition();
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        if (confirm("Reset all demo data back to the five sample submissions?")) start(() => resetDemoAction());
+      }}
+      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-50"
+    >
+      {pending && <Spinner className="size-3" />}
+      Reset demo
+    </button>
+  );
+}
