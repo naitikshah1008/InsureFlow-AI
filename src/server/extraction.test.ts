@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderPacketPdf } from "@/lib/pdf";
 import { SAMPLES } from "@/lib/samples";
-import { extractFacts, pdfToPages, verifyCitations } from "./extraction";
+import { capHedgedNumbers, extractFacts, pdfToPages, verifyCitations } from "./extraction";
 
 async function extractSample(slug: string) {
   const s = SAMPLES.find((x) => x.slug === slug)!;
@@ -64,5 +64,27 @@ describe("citation verification", () => {
     );
     expect(field.confidence).toBe(0.9);
     expect(field.page).toBe(2);
+  });
+});
+
+describe("hedged-number check", () => {
+  const field = (source: string, confidence = 0.95) =>
+    capHedgedNumbers([{ key: "employee_count", value: 28, confidence, source, page: 1 }])[0].confidence;
+
+  it("caps confidence when the source is vague, whatever the model reported", () => {
+    expect(field("We are a team of roughly 25-30 people.")).toBe(0.6);
+    expect(field("We have about 40 employees.")).toBe(0.6);
+    expect(field("Headcount is ~35.")).toBe(0.6);
+    expect(field("Between 20 to 30 people.", 0.7)).toBe(0.6);
+  });
+
+  it("leaves precise numbers alone", () => {
+    expect(field("We currently employ 34 full-time employees.")).toBe(0.95);
+    expect(field("We closed 2025 at $2.4M ARR.")).toBe(0.95);
+  });
+
+  it("only applies to numeric facts", () => {
+    const [f] = capHedgedNumbers([{ key: "industry", value: "saas", confidence: 0.9, source: "roughly a SaaS company", page: 1 }]);
+    expect(f.confidence).toBe(0.9);
   });
 });

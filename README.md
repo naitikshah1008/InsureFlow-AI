@@ -68,6 +68,7 @@ drizzle/         SQL migrations (applied automatically on startup)
 
 - **The AI never makes a decision.** It extracts and cites. Eligibility and price come from deterministic code, so every outcome is explainable and reproducible.
 - **Citations are verified, not trusted.** A hallucinated value can't pass silently: if its quote isn't in the document, it's routed to a human.
+- **Model confidence isn't trusted on its own.** It varies from run to run, so numbers that drive price (revenue, headcount, funding, claims) are capped below the review threshold whenever their source is hedged ("roughly 25–30 people"). Routing is the same on every run.
 - **Status changes are compare-and-set.** `UPDATE … WHERE status = :expected` means two underwriters (or a retried job) can't both approve, and the database's unique constraint on `quotes.submission_id` backs that up.
 - **Rating is reproducible.** Quotes store the rating-plan version and a snapshot of every input. Old quotes can be re-derived after rates change.
 - **The same rules run in the browser and on the server.** The domain layer has no I/O, so the review screen previews the effect of an edit instantly, and the server recomputes authoritatively on save.

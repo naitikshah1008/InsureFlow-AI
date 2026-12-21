@@ -33,7 +33,7 @@ export async function pdfToPages(pdf: Uint8Array): Promise<string[]> {
 
 export async function extractFacts(pages: string[]): Promise<ExtractionResult> {
   const result = process.env.OPENAI_API_KEY ? await llmExtract(pages) : heuristicExtract(pages);
-  return { ...result, fields: verifyCitations(result.fields, pages) };
+  return { ...result, fields: capHedgedNumbers(verifyCitations(result.fields, pages)) };
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +296,28 @@ export function verifyCitations(fields: ExtractedField[], pages: string[]): Extr
     if (foundOn === -1) return { ...f, confidence: Math.min(f.confidence, UNVERIFIED_CITATION_CAP) };
     return { ...f, page: foundOn + 1 };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Hedged-number check
+// ---------------------------------------------------------------------------
+
+/**
+ * A model's self-reported confidence varies from run to run. For numbers
+ * that drive eligibility and price, a hedged source ("roughly 25-30
+ * people", "about $2M") is capped below the review threshold every time,
+ * so routing never depends on how confident the model happened to feel.
+ */
+export const HEDGED_NUMBER_CAP = 0.6;
+const NUMERIC_FACTS: FactKey[] = ["annual_revenue_usd", "employee_count", "total_funding_usd", "prior_claims_count"];
+const HEDGE = /\b(?:roughly|about|approximately|approx\.?|around|nearly|almost|estimated|circa|or so)\b|~\s*\$?\d|\d\s*(?:-|–|to)\s*\$?\d/i;
+
+export function capHedgedNumbers(fields: ExtractedField[]): ExtractedField[] {
+  return fields.map((f) =>
+    NUMERIC_FACTS.includes(f.key) && f.value != null && f.source && HEDGE.test(f.source)
+      ? { ...f, confidence: Math.min(f.confidence, HEDGED_NUMBER_CAP) }
+      : f,
+  );
 }
 
 const flat = (s: string) => s.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
