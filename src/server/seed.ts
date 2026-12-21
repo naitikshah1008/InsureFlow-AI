@@ -42,6 +42,9 @@ async function seed() {
       table: t,
     })),
   ).onConflictDoNothing();
+  // Create in order (so references are SUB-1001…1005), then process in
+  // parallel: extraction is the slow part, and each run is independent.
+  const ids: string[] = [];
   for (const sample of SAMPLES.filter((s) => s.seed)) {
     const bytes = await renderPacketPdf(sample.form.companyName, sample.pages);
     const { id } = await createSubmission({
@@ -53,6 +56,7 @@ async function seed() {
       request: { coverages: sample.form.coverages, limit: sample.form.limit, retention: sample.form.retention },
       file: { filename: `${sample.slug}-submission.pdf`, contentType: "application/pdf", bytes },
     });
-    await processSubmission(id);
+    ids.push(id);
   }
+  await Promise.all(ids.map((id) => processSubmission(id)));
 }

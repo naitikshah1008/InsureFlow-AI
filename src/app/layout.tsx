@@ -8,9 +8,17 @@ import "./globals.css";
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
+const description = "AI reads the documents. Versioned rules decide. Underwriters approve.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
   title: "InsureFlow — AI-assisted underwriting",
-  description: "AI reads the documents. Versioned rules decide. Underwriters approve.",
+  description,
+  openGraph: {
+    title: "InsureFlow — AI-assisted underwriting",
+    description: "From a startup's insurance application to a quote: AI extraction with citations, deterministic rules and rating, and an underwriter review queue.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -18,7 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
         <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur">
-          <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-6 px-5">
+          <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-3 px-4 sm:gap-6 sm:px-5">
             <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
               <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white">IF</span>
               InsureFlow

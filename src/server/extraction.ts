@@ -67,10 +67,26 @@ Rules:
 - Lower the confidence when the document is vague ("roughly", "about", "plan to"), implied, or contradictory.
 - Industry: pick the closest category. crypto covers any digital-asset or token business.`;
 
+/**
+ * Upper bound on what one submission can send to the model. Submission
+ * packets are a few pages; this stops a huge upload on a public demo from
+ * running up the bill. Facts beyond the cap come back null and are referred.
+ */
+export const MAX_LLM_PAGES = 20;
+export const MAX_LLM_CHARS = 60_000;
+
+export function buildPrompt(pages: string[]): string {
+  const prompt = pages
+    .slice(0, MAX_LLM_PAGES)
+    .map((p, i) => `--- Page ${i + 1} ---\n${p}`)
+    .join("\n\n");
+  return prompt.length > MAX_LLM_CHARS ? prompt.slice(0, MAX_LLM_CHARS) : prompt;
+}
+
 async function llmExtract(pages: string[]): Promise<ExtractionResult> {
   const modelId = process.env.OPENAI_MODEL ?? "gpt-5-mini";
   const openai = createOpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const prompt = pages.map((p, i) => `--- Page ${i + 1} ---\n${p}`).join("\n\n");
+  const prompt = buildPrompt(pages);
 
   // Bounded retry: transport errors are retried by the SDK (maxRetries);
   // a response that fails schema validation gets exactly one more attempt.

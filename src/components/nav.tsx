@@ -7,8 +7,8 @@ import { resetDemoAction } from "@/app/actions";
 import { Spinner, cx } from "./ui";
 
 const LINKS = [
-  { href: "/underwriting", label: "Underwriting queue" },
-  { href: "/apply", label: "Applicant portal" },
+  { href: "/underwriting", label: "Underwriting queue", short: "Queue" },
+  { href: "/apply", label: "Applicant portal", short: "Apply" },
 ];
 
 export function ActiveNavLinks() {
@@ -25,11 +25,12 @@ export function NavLinks({ pathname }: { pathname: string }) {
             key={l.href}
             href={l.href}
             className={cx(
-              "rounded-md px-2.5 py-1 transition-colors",
+              "whitespace-nowrap rounded-md px-2.5 py-1 transition-colors",
               active ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-500 hover:text-zinc-900",
             )}
           >
-            {l.label}
+            <span className="sm:hidden">{l.short}</span>
+            <span className="hidden sm:inline">{l.label}</span>
           </Link>
         );
       })}
@@ -46,7 +47,7 @@ export function ResetDemoButton() {
       onClick={() => {
         if (confirm("Reset all demo data back to the five sample submissions?")) start(() => resetDemoAction());
       }}
-      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-50"
+      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-50"
     >
       {pending && <Spinner className="size-3" />}
       Reset demo

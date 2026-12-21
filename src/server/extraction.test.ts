@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderPacketPdf } from "@/lib/pdf";
 import { SAMPLES } from "@/lib/samples";
-import { capHedgedNumbers, extractFacts, pdfToPages, verifyCitations } from "./extraction";
+import { MAX_LLM_CHARS, buildPrompt, capHedgedNumbers, extractFacts, pdfToPages, verifyCitations } from "./extraction";
 
 async function extractSample(slug: string) {
   const s = SAMPLES.find((x) => x.slug === slug)!;
@@ -86,5 +86,18 @@ describe("hedged-number check", () => {
   it("only applies to numeric facts", () => {
     const [f] = capHedgedNumbers([{ key: "industry", value: "saas", confidence: 0.9, source: "roughly a SaaS company", page: 1 }]);
     expect(f.confidence).toBe(0.9);
+  });
+});
+
+describe("LLM prompt cap", () => {
+  it("passes a normal packet through untouched", () => {
+    expect(buildPrompt(["Page one.", "Page two."])).toBe("--- Page 1 ---\nPage one.\n\n--- Page 2 ---\nPage two.");
+  });
+
+  it("bounds what a huge upload can send to the model", () => {
+    const pages = Array.from({ length: 500 }, () => "x".repeat(5_000));
+    const prompt = buildPrompt(pages);
+    expect(prompt.length).toBeLessThanOrEqual(MAX_LLM_CHARS);
+    expect(prompt).not.toContain("--- Page 21 ---");
   });
 });

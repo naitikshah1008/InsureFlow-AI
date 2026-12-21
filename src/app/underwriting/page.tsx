@@ -55,13 +55,13 @@ async function Queue({ searchParams }: { searchParams: PageProps<"/underwriting"
         />
       </dl>
 
-      <div className="mt-6 flex items-center gap-1 border-b border-zinc-200">
+      <div className="mt-6 flex items-center gap-1 overflow-x-auto border-b border-zinc-200">
         {TABS.map((t) => (
           <Link
             key={t.key}
             href={t.key === "needs_review" ? "/underwriting" : `/underwriting?status=${t.key}`}
             className={cx(
-              "-mb-px flex items-center gap-2 border-b-2 px-3 py-2 text-sm",
+              "-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm",
               filter === t.key ? "border-zinc-900 font-medium text-zinc-900" : "border-transparent text-zinc-500 hover:text-zinc-800",
             )}
           >
@@ -69,7 +69,7 @@ async function Queue({ searchParams }: { searchParams: PageProps<"/underwriting"
             <span className="rounded bg-zinc-100 px-1.5 text-xs tabular-nums text-zinc-600">{tabCount[t.key]}</span>
           </Link>
         ))}
-        {stats.inFlight > 0 && <span className="ml-auto pb-2 text-xs text-sky-700">{stats.inFlight} processing…</span>}
+        {stats.inFlight > 0 && <span className="ml-auto whitespace-nowrap pb-2 text-xs text-sky-700">{stats.inFlight} processing…</span>}
       </div>
 
       <QueueTable rows={rows} />
@@ -92,7 +92,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: number | str
 function QueueSkeleton() {
   return (
     <div className="mt-5 space-y-3">
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="h-[86px] animate-pulse rounded-xl bg-zinc-100" />
         ))}

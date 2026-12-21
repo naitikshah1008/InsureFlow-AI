@@ -4,7 +4,9 @@
 
 InsureFlow automates the path from a startup's insurance application to a quote, for Technology E&O and Cyber coverage. Clean submissions are quoted with no human touch. Risky ones land in an underwriter's queue with the evidence and the reasons already laid out.
 
-> Portfolio project. Companies, rates and the carrier are fictional; nothing here is an offer of insurance.
+**Live demo:** https://insureflow-ai-liard.vercel.app (open the [underwriting queue](https://insureflow-ai-liard.vercel.app/underwriting) or [submit an application](https://insureflow-ai-liard.vercel.app/apply))
+
+> Portfolio project. Companies, rates and the carrier are fictional; nothing here is an offer of insurance. There is no login, so anyone with the link can use the demo and press **Reset demo**.
 
 ## The workflow
 
@@ -41,7 +43,8 @@ src/
   db/            Drizzle schema + driver selection (Postgres or embedded PGlite)
   app/           pages, server actions, PDF routes
   lib/           PDF rendering, formatting, sample submission packets
-drizzle/         SQL migrations (applied automatically on startup)
+drizzle/         SQL migrations (applied on first run locally; at build time on Vercel)
+scripts/         build-time database setup, sample PDF generation
 ```
 
 | Concern | Choice |
@@ -100,10 +103,22 @@ Optional configuration lives in `.env.local` (see `.env.example`):
 
 Keyboard: `J`/`K` move, `Enter` open, `E` edit, `A` approve, `D` decline, `Esc` cancel.
 
+## Deployment
+
+The live demo runs on Vercel with Supabase Postgres.
+
+- `npm run build` runs `scripts/setup-db.ts` first: it applies migrations and seeds the demo data once per deploy, so concurrent serverless instances never race to migrate.
+- The app connects through Supabase's transaction pooler (port 6543) with prepared statements off, which suits short-lived serverless connections.
+- Row-level security is enabled on every table with no policies, so Supabase's public Data API can't read them. The app connects as the database owner.
+- Extraction runs in `after()`, once the applicant has already been redirected to their status page.
+- Each submission sends at most 20 pages (60,000 characters) to the model, which bounds the cost of a large upload.
+
+Environment variables: `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `APP_URL`. `RESEND_API_KEY` is optional; without it, emails are recorded in the outbox instead of sent.
+
 ## Tests
 
 ```bash
-npm test         # rules, rating, state machine, extraction, citation verification
+npm test         # rules, rating, state machine, extraction, citations, confidence caps
 npm run typecheck
 npm run lint
 ```
@@ -114,3 +129,4 @@ npm run lint
 - Background queue (pg-boss) for extraction retries instead of `after()`
 - An extraction eval set with per-field accuracy tracked over time
 - Auth and roles; S3 for documents
+- Recover submissions stuck in `processing` (a sweeper that moves stale ones to `error` for retry)

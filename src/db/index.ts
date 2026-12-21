@@ -24,7 +24,7 @@ const MIGRATIONS = path.join(process.cwd(), "drizzle");
 async function connect(): Promise<Db> {
   const url = process.env.DATABASE_URL;
   if (url) {
-    const client = postgres(url, { max: 5, prepare: false });
+    const client = postgres(url, { max: 5, prepare: false, onnotice: () => {} });
     const db = drizzlePostgres(client, { schema });
     if (!process.env.VERCEL) await migratePostgres(db, { migrationsFolder: MIGRATIONS });
     return db as unknown as Db;
@@ -56,7 +56,7 @@ export function getDb(): Promise<Db> {
 export async function migrateDatabase() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
-  const client = postgres(url, { max: 1, prepare: false });
+  const client = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
   try {
     await migratePostgres(drizzlePostgres(client), { migrationsFolder: MIGRATIONS });
   } finally {

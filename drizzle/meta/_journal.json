@@ -15,6 +15,13 @@
       "when": 1797876922665,
       "tag": "0001_enable_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797879116206,
+      "tag": "0002_fk_indexes",
+      "breakpoints": true
     }
   ]
 }

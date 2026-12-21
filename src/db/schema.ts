@@ -69,7 +69,7 @@ export const documents = pgTable("documents", {
   content: bytea("content").notNull(),
   pages: jsonb("pages").$type<string[]>(),
   createdAt: createdAt(),
-});
+}, (t) => [index("documents_submission_idx").on(t.submissionId)]);
 
 /** One row per extracted fact: what the AI said, and what a human changed it to. */
 export const extractions = pgTable(
@@ -119,7 +119,7 @@ export const quotes = pgTable("quotes", {
   issuedBy: text("issued_by").notNull(),
   validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
   createdAt: createdAt(),
-});
+}, (t) => [index("quotes_rating_version_idx").on(t.ratingVersion)]);
 
 /** Append-only audit trail. Rows are never updated or deleted. */
 export const auditEvents = pgTable(
@@ -155,7 +155,7 @@ export const emailOutbox = pgTable("email_outbox", {
   lastError: text("last_error"),
   createdAt: createdAt(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
-});
+}, (t) => [index("email_outbox_submission_idx").on(t.submissionId, t.status)]);
 
 export const submissionRefSeq = pgSequence("submission_reference_seq", { startWith: 1001 });
 export const quoteNumberSeq = pgSequence("quote_number_seq", { startWith: 1 });
