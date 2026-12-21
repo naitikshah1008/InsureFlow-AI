@@ -13,7 +13,9 @@ import * as schema from "./schema";
  *  - DATABASE_URL set  → real Postgres (Neon, Supabase, PlanetScale, RDS…)
  *  - otherwise         → embedded Postgres (PGlite) under .data/, zero setup
  *
- * Migrations run automatically on first use, so a fresh clone just works.
+ * Locally, migrations run automatically on first use, so a fresh clone just
+ * works. On Vercel they run once at build time (scripts/setup-db.ts) instead,
+ * so concurrent serverless instances never race to migrate.
  */
 export type Db = PgliteDatabase<typeof schema>;
 
@@ -24,7 +26,7 @@ async function connect(): Promise<Db> {
   if (url) {
     const client = postgres(url, { max: 5, prepare: false });
     const db = drizzlePostgres(client, { schema });
-    await migratePostgres(db, { migrationsFolder: MIGRATIONS });
+    if (!process.env.VERCEL) await migratePostgres(db, { migrationsFolder: MIGRATIONS });
     return db as unknown as Db;
   }
   if (process.env.VERCEL) {
@@ -48,6 +50,18 @@ export function getDb(): Promise<Db> {
     });
   }
   return globalForDb.__insureflowDb;
+}
+
+/** Apply pending migrations to DATABASE_URL. Used by the build-time setup script. */
+export async function migrateDatabase() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  const client = postgres(url, { max: 1, prepare: false });
+  try {
+    await migratePostgres(drizzlePostgres(client), { migrationsFolder: MIGRATIONS });
+  } finally {
+    await client.end();
+  }
 }
 
 export { schema };

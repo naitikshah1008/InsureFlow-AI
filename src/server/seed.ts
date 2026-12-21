@@ -8,7 +8,10 @@ import { createSubmission, processSubmission } from "./workflow";
 
 const globalForSeed = globalThis as unknown as { __insureflowSeed?: Promise<void> };
 
-/** Seed rating tables and demo submissions on first run. */
+/**
+ * Seed rating tables and demo submissions on first run. Safe if two
+ * instances race: inserts are idempotent and processing is compare-and-set.
+ */
 export function ensureSeeded(): Promise<void> {
   globalForSeed.__insureflowSeed ??= (async () => {
     const db = await getDb();
@@ -38,7 +41,7 @@ async function seed() {
       isCurrent: t.version === CURRENT_RATING_VERSION,
       table: t,
     })),
-  );
+  ).onConflictDoNothing();
   for (const sample of SAMPLES.filter((s) => s.seed)) {
     const bytes = await renderPacketPdf(sample.form.companyName, sample.pages);
     const { id } = await createSubmission({

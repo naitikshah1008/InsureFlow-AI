@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
 import {
   FACT_KEYS,
   parseFactValue,
@@ -107,7 +107,7 @@ async function findDuplicate(conn: Conn, s: Submission): Promise<string | null> 
         eq(submissions.domain, s.domain),
         ne(submissions.id, s.id),
         ne(submissions.status, "declined"),
-        sql`${submissions.createdAt} < ${s.createdAt}`,
+        lt(submissions.createdAt, s.createdAt),
       ),
     )
     .orderBy(asc(submissions.createdAt))
