@@ -25,7 +25,7 @@ flowchart LR
 | Step | Who decides | What happens |
 |---|---|---|
 | Submit | Applicant | Form and PDF upload. A client-generated idempotency key means a double-submit creates one submission. |
-| Extract | **AI (suggests only)** | The LLM returns each fact with a confidence score and a verbatim quote. Every quote is checked against the document; a quote that can't be found caps confidence at 50%, forcing human review. |
+| Extract | **AI (suggests only)** | The LLM returns each fact with a confidence score and a verbatim quote. Every quote is checked against the document; a missing quote, or one that can't be found, caps confidence at 50%, which sends any fact needed for the decision to human review. |
 | Screen | Code | A simulated sanctions-screening API (with timeouts, bounded retries and backoff) and a duplicate check on the company domain. |
 | Rules | Code | Pure eligibility rules: **auto-quote**, **refer** or **decline**, always with human-readable reasons. |
 | Rate | Code | A pure rating engine with banded revenue exposure and multiplicative factors. Every quote stores the rating-plan version it used. |
@@ -70,7 +70,7 @@ scripts/         build-time database setup, sample PDF generation
 ## Design decisions
 
 - **The AI never makes a decision.** It extracts and cites. Eligibility and price come from deterministic code, so every outcome is explainable and reproducible.
-- **Citations are verified, not trusted.** A hallucinated value can't pass silently: if its quote isn't in the document, it's routed to a human.
+- **Citations are verified, not trusted.** If a fact needed for the decision has no quote, or its quote isn't in the document, it's routed to a human. This proves the evidence exists, not that the model interpreted it correctly.
 - **Model confidence isn't trusted on its own.** It varies from run to run, so numbers that drive price (revenue, headcount, funding, claims) are capped below the review threshold whenever their source is hedged ("roughly 25–30 people"). Routing is the same on every run.
 - **Status changes are compare-and-set.** `UPDATE … WHERE status = :expected` means two underwriters (or a retried job) can't both approve, and the database's unique constraint on `quotes.submission_id` backs that up.
 - **Rating is reproducible.** Quotes store the rating-plan version and a snapshot of every input. Old quotes can be re-derived after rates change.

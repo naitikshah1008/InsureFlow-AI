@@ -57,6 +57,19 @@ describe("citation verification", () => {
     expect(field.confidence).toBeLessThanOrEqual(0.5);
   });
 
+  it.each([null, "", "   ", "A:", "."])("caps confidence when the quote is missing or blank (%j)", (source) => {
+    const [field] = verifyCitations(
+      [{ key: "employee_count", value: 34, confidence: 0.99, source, page: 1 }],
+      ["A: We have 34 full-time employees."],
+    );
+    expect(field.confidence).toBe(0.5);
+  });
+
+  it("leaves a fact the model did not find alone", () => {
+    const missing = { key: "employee_count" as const, value: null, confidence: 0, source: null, page: null };
+    expect(verifyCitations([missing], ["No headcount here."])).toEqual([missing]);
+  });
+
   it("keeps confidence and fixes the page when the quote is found across a line break", () => {
     const [field] = verifyCitations(
       [{ key: "employee_count", value: 34, confidence: 0.9, source: "We currently employ 34 full-time employees.", page: 3 }],

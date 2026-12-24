@@ -300,15 +300,16 @@ function classifyIndustry(pages: string[]): Hit | null {
 // Citation verification
 // ---------------------------------------------------------------------------
 
-/** Unverifiable quotes cap confidence at this value, forcing human review. */
+/** A missing, blank or unverifiable quote caps confidence here, below the review threshold. */
 export const UNVERIFIED_CITATION_CAP = 0.5;
 
 export function verifyCitations(fields: ExtractedField[], pages: string[]): ExtractedField[] {
   const normPages = pages.map(norm);
   return fields.map((f) => {
-    if (f.value == null || !f.source) return f;
-    const quote = norm(f.source.replace(/^A:\s*/, ""));
-    const foundOn = normPages.findIndex((p) => p.includes(quote));
+    if (f.value == null) return f;
+    const quote = norm((f.source ?? "").trim().replace(/^A:\s*/, ""));
+    // A blank or punctuation-only quote would "match" any page, so it is no evidence.
+    const foundOn = /[\p{L}\p{N}]/u.test(quote) ? normPages.findIndex((p) => p.includes(quote)) : -1;
     if (foundOn === -1) return { ...f, confidence: Math.min(f.confidence, UNVERIFIED_CITATION_CAP) };
     return { ...f, page: foundOn + 1 };
   });
