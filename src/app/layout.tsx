@@ -12,10 +12,10 @@ const description = "AI reads the documents. Versioned rules decide. Underwriter
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
-  title: "InsureFlow — AI-assisted underwriting",
+  title: "InsureFlow - AI-assisted underwriting",
   description,
   openGraph: {
-    title: "InsureFlow — AI-assisted underwriting",
+    title: "InsureFlow - AI-assisted underwriting",
     description: "From a startup's insurance application to a quote: AI extraction with citations, deterministic rules and rating, and an underwriter review queue.",
     type: "website",
   },
