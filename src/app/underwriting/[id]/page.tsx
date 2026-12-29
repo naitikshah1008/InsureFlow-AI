@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { requirePage } from "@/server/auth";
 import { getSubmissionDetail } from "@/server/queries";
 import { Workbench } from "./workbench";
 
@@ -24,6 +25,7 @@ export default function ReviewPage({ params }: PageProps<"/underwriting/[id]">) 
 async function Review({ params }: { params: PageProps<"/underwriting/[id]">["params"] }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  await requirePage("review", `/underwriting/${id}`);
   const detail = await getSubmissionDetail(id);
   if (!detail) notFound();
   return <Workbench detail={detail} />;

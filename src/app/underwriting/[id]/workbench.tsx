@@ -518,6 +518,7 @@ const ACTION_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
     `Rules: ${String(d.decision).replace("_", "-")}${(d.reasons as string[])?.length ? ` · ${(d.reasons as string[]).join(", ")}` : ""}`,
   field_overridden: (d) =>
     `Changed ${FACT_LABELS[d.field as FactKey] ?? d.field}: ${formatFact(d.field as FactKey, d.before as FactValue)} → ${formatFact(d.field as FactKey, d.after as FactValue)}`,
+  retried: () => "Retried processing",
   quote_issued: (d) => `Issued quote ${d.quote_number} for ${formatUsd(d.premium as number)} (plan ${d.rating_version})`,
 };
 

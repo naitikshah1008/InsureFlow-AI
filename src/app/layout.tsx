@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Suspense } from "react";
-import { ActiveNavLinks, NavLinks, ResetDemoButton } from "@/components/nav";
+import { ActiveNavLinks, ResetDemoButton } from "@/components/nav";
+import { UserMenu } from "@/components/user-menu";
+import { can } from "@/domain/auth";
+import { demoLoginEnabled, getUser } from "@/server/auth";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -31,19 +34,36 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white">IF</span>
               InsureFlow
             </Link>
-            <Suspense fallback={<NavLinks pathname="" />}>
-              <ActiveNavLinks />
+            <Suspense>
+              <HeaderNav />
             </Suspense>
-            <div className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
-              <span className="hidden sm:inline">
+            <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500 sm:gap-3">
+              <span className="hidden lg:inline">
                 Demo carrier · illustrative rates
               </span>
-              <ResetDemoButton />
+              <Suspense fallback={<span className="h-7 w-28 animate-pulse rounded-md bg-zinc-100" />}>
+                <HeaderUser />
+              </Suspense>
             </div>
           </div>
         </header>
         <main className="flex-1">{children}</main>
       </body>
     </html>
+  );
+}
+
+async function HeaderNav() {
+  const user = await getUser();
+  return <ActiveNavLinks role={user?.role ?? null} />;
+}
+
+async function HeaderUser() {
+  const user = await getUser();
+  return (
+    <>
+      {can(user, "reset") && <ResetDemoButton />}
+      <UserMenu user={user && { name: user.name, role: user.role }} canSwitch={demoLoginEnabled()} />
+    </>
   );
 }

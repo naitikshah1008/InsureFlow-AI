@@ -6,7 +6,7 @@ InsureFlow automates the path from a startup's insurance application to a quote,
 
 **Live demo:** https://insureflow-ai-liard.vercel.app (open the [underwriting queue](https://insureflow-ai-liard.vercel.app/underwriting) or [submit an application](https://insureflow-ai-liard.vercel.app/apply))
 
-> Portfolio project. Companies, rates and the carrier are fictional; nothing here is an offer of insurance. There is no login, so anyone with the link can use the demo and press **Reset demo**.
+> Portfolio project. Companies, rates and the carrier are fictional; nothing here is an offer of insurance. Sign-in is one click, with shared demo accounts, so please use only made-up data.
 
 ## The workflow
 
@@ -31,6 +31,20 @@ flowchart LR
 | Rate | Code | A pure rating engine with banded revenue exposure and multiplicative factors. Every quote stores the rating-plan version it used. |
 | Review | **Underwriter** | Document and extracted facts side by side. Clicking a fact highlights its source; editing a fact re-rates instantly in the browser, using the same code the server runs. |
 | Quote | Code | Approval issues a quote PDF and queues an email in the same transaction (transactional outbox), so a quote is issued and emailed exactly once. |
+
+## Sign-in and roles
+
+`/login` has three one-click demo accounts. Switch between them from the menu at the top right to follow one application from both sides.
+
+| Role | Can do |
+|---|---|
+| **Applicant** | Submit applications; see only the ones they submitted, and their files |
+| **Underwriter** | See every submission; correct facts, approve, decline, retry |
+| **Admin** | Everything an underwriter can, plus **Reset demo**. Can't submit, so nobody approves their own application |
+
+Only the sign-in step is simplified. Permissions live in one table (`src/domain/auth.ts`) and are enforced on the server in every action, query and file download; hiding a button is just presentation. Sessions are stored in Postgres (only a hash of the token), expire after 12 hours, and are revoked on sign-out. In production I'd replace the demo accounts with the company's single sign-on.
+
+Because the accounts are public, new applications are capped at 30 an hour and the demo can be reset at most once a minute. Everyone using the demo shares the same accounts, so two people signed in as the applicant see each other's test applications.
 
 ## Architecture
 
@@ -59,6 +73,7 @@ scripts/         build-time database setup, sample PDF generation
 
 | Table | Purpose |
 |---|---|
+| `users`, `sessions` | Accounts with a role, and signed-in browsers |
 | `submissions` | Applicant, requested coverage, status, latest rules and indicative rating |
 | `documents` | Uploaded PDFs and their extracted page text |
 | `extractions` | One row per fact: AI value, confidence, source quote, page, and any underwriter override |
@@ -84,7 +99,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. On first load the app creates an embedded database under `.data/` and processes five sample submissions. **Reset demo** in the header restores that state.
+Open http://localhost:3000. On first load the app creates an embedded database under `.data/` and processes five sample submissions. **Reset demo** in the header (Admin only) restores that state.
 
 Optional configuration lives in `.env.local` (see `.env.example`):
 
@@ -93,13 +108,14 @@ Optional configuration lives in `.env.local` (see `.env.example`):
 | `OPENAI_API_KEY` | A deterministic heuristic extractor runs instead of the LLM |
 | `DATABASE_URL` | Embedded PGlite is used |
 | `RESEND_API_KEY` | Emails are recorded in the outbox as `logged` instead of sent |
+| `DEMO_LOGIN` | Demo accounts are on. Set it to `off` to disable them |
 
 ## Demo script (about 2 minutes)
 
-1. **Queue** (`/underwriting`): two submissions were auto-quoted and one declined with no human touch. Two were referred, each with its reasons.
+1. **Queue** (`/underwriting`, as Underwriter): two submissions were auto-quoted and one declined with no human touch. Two were referred, each with its reasons.
 2. **Carebridge Health AI**: referred for low-confidence headcount, PHI without SOC 2, and a prior claim. Click *Employees* to see the source sentence highlighted. Press `E` and correct the value: the low-confidence referral disappears. Start typing a new revenue and watch the premium re-rate before you save.
 3. Press `A`, add a note, press `Enter`: the quote PDF is issued, the email is queued, and the audit log shows who accepted which referrals.
-4. **Applicant portal** (`/apply`): choose *Use* on Northpine Payments and submit. It's quoted straight-through in seconds.
+4. Switch role to **Applicant** (`/apply`): choose *Use* on Northpine Payments and submit. It's quoted straight-through in seconds.
 
 Keyboard: `J`/`K` move, `Enter` open, `E` edit, `A` approve, `D` decline, `Esc` cancel.
 
@@ -118,7 +134,7 @@ Environment variables: `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `APP_UR
 ## Tests
 
 ```bash
-npm test         # rules, rating, state machine, extraction, citations, confidence caps
+npm test         # rules, rating, state machine, extraction, citations, confidence caps, permissions
 npm run typecheck
 npm run lint
 ```
@@ -128,5 +144,5 @@ npm run lint
 - Bind and issue: a policy number, declarations page and a self-serve certificate of insurance (COI) in the applicant portal
 - Background queue (pg-boss) for extraction retries instead of `after()`
 - An extraction eval set with per-field accuracy tracked over time
-- Auth and roles; S3 for documents
+- Single sign-on in place of the demo accounts; S3 for documents
 - Recover submissions stuck in `processing` (a sweeper that moves stale ones to `error` for retry)

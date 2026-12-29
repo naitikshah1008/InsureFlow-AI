@@ -1,10 +1,13 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { COVERAGE_LABELS } from "@/domain/application";
 import type { Status } from "@/domain/workflow";
 import { Card, Spinner, button, cx } from "@/components/ui";
 import { formatUsd } from "@/lib/format";
+import { can } from "@/domain/auth";
+import { signInAsAction } from "@/app/login/actions";
+import { demoLoginEnabled, getUser } from "@/server/auth";
 import { getSubmissionDetail } from "@/server/queries";
 import { AutoRefresh } from "./auto-refresh";
 
@@ -41,6 +44,8 @@ function stepIndex(status: Status) {
 async function StatusView({ params }: { params: PageProps<"/apply/[id]">["params"] }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const user = await getUser();
+  if (!user) redirect(`/login?next=/apply/${id}`);
   const detail = await getSubmissionDetail(id);
   if (!detail) notFound();
   const { submission: s, quote } = detail;
@@ -138,12 +143,22 @@ async function StatusView({ params }: { params: PageProps<"/apply/[id]">["params
         </div>
       </Card>
 
-      <p className="mt-6 text-center text-xs text-zinc-400">
-        Demo:{" "}
-        <Link href={`/underwriting/${s.id}`} className="text-indigo-600 hover:underline">
-          see this submission from the underwriter&apos;s side →
-        </Link>
-      </p>
+      <div className="mt-6 text-center text-xs text-zinc-400">
+        {can(user, "review") ? (
+          <Link href={`/underwriting/${s.id}`} className="text-indigo-600 hover:underline">
+            Open the underwriter&apos;s view →
+          </Link>
+        ) : (
+          demoLoginEnabled() && (
+            <form action={signInAsAction.bind(null, "underwriter", `/underwriting/${s.id}`)}>
+              Demo:{" "}
+              <button type="submit" className="cursor-pointer text-indigo-600 hover:underline">
+                switch to Underwriter and open this submission →
+              </button>
+            </form>
+          )
+        )}
+      </div>
     </>
   );
 }
