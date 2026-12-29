@@ -13,6 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Role } from "@/domain/auth";
 import type { Coverage, ExtractedField, FactKey } from "@/domain/application";
 import type { RatingResult, RatingTable } from "@/domain/rating";
 import type { RulesResult } from "@/domain/rules";
@@ -25,6 +26,28 @@ const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  role: text("role").$type<Role>().notNull(),
+  createdAt: createdAt(),
+});
+
+/** Signed-in browsers. Only a hash of the cookie token is stored. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
+);
+
 export const submissions = pgTable(
   "submissions",
   {
@@ -33,6 +56,8 @@ export const submissions = pgTable(
     reference: text("reference").notNull().unique(),
     /** Client-generated key so a double-submitted form creates one submission. */
     idempotencyKey: text("idempotency_key").notNull().unique(),
+    /** The applicant who submitted it. Null for seeded sample data. */
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     companyName: text("company_name").notNull(),
     website: text("website").notNull(),
     /** Normalized domain used for duplicate detection. */
@@ -54,7 +79,7 @@ export const submissions = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("submissions_status_idx").on(t.status), index("submissions_domain_idx").on(t.domain)],
+  (t) => [index("submissions_status_idx").on(t.status), index("submissions_domain_idx").on(t.domain), index("submissions_created_by_idx").on(t.createdBy)],
 );
 
 export const documents = pgTable("documents", {

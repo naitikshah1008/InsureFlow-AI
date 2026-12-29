@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, lt, ne, sql } from "drizzle-orm";
 import {
   FACT_KEYS,
   parseFactValue,
@@ -69,6 +69,10 @@ async function transition(
 }
 
 export class ConflictError extends Error {}
+export class RateLimitError extends Error {}
+
+/** Each submission costs an AI call, and demo accounts are public. */
+export const MAX_SUBMISSIONS_PER_HOUR = 30;
 
 // ---------------------------------------------------------------------------
 // Reads
@@ -139,6 +143,8 @@ export async function evaluate(conn: Conn, s: Submission, opts: { sanctionsHit?:
 
 export type NewSubmission = {
   idempotencyKey: string;
+  /** The signed-in applicant. Omitted for seeded sample data. */
+  createdBy?: { id: string; email: string };
   companyName: string;
   website: string;
   contactName: string;
@@ -156,6 +162,14 @@ export async function createSubmission(input: NewSubmission): Promise<{ id: stri
     .where(eq(submissions.idempotencyKey, input.idempotencyKey));
   if (existing) return { id: existing.id, created: false };
 
+  if (input.createdBy) {
+    const [{ n }] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(submissions)
+      .where(and(isNotNull(submissions.createdBy), gt(submissions.createdAt, new Date(Date.now() - 3_600_000))));
+    if (n >= MAX_SUBMISSIONS_PER_HOUR) throw new RateLimitError("The demo has reached its hourly limit for new applications. Please try again later.");
+  }
+
   return db.transaction(async (tx) => {
     const [{ n }] = rowsOf<{ n: string }>(await tx.execute(sql`select nextval('submission_reference_seq')::text as n`));
     const [s] = await tx
@@ -163,6 +177,7 @@ export async function createSubmission(input: NewSubmission): Promise<{ id: stri
       .values({
         reference: `SUB-${n}`,
         idempotencyKey: input.idempotencyKey,
+        createdBy: input.createdBy?.id,
         companyName: input.companyName,
         website: input.website,
         domain: normalizeDomain(input.website),
@@ -187,7 +202,7 @@ export async function createSubmission(input: NewSubmission): Promise<{ id: stri
     });
     await audit(tx, {
       submissionId: s.id,
-      actor: `applicant:${input.contactEmail}`,
+      actor: `applicant:${input.createdBy?.email ?? input.contactEmail}`,
       action: "submitted",
       to: "received",
       details: { coverages: input.request.coverages, limit: input.request.limit, retention: input.request.retention, document: input.file.filename },
@@ -272,6 +287,15 @@ export async function processSubmission(id: string): Promise<void> {
     await transition(db, id, "processing", "error", SYSTEM, { errorMessage: message }, { error: message });
   }
   await deliverEmails(id);
+}
+
+/** Re-run the pipeline after a failure, recording who asked for it. */
+export async function retrySubmission(id: string, by: string) {
+  const db = await getDb();
+  const s = await loadSubmission(db, id);
+  if (s.status !== "error" && s.status !== "received") throw new ConflictError(`Submission is ${s.status}; nothing to retry.`);
+  await audit(db, { submissionId: id, actor: by, action: "retried" });
+  await processSubmission(id);
 }
 
 /** Underwriter corrects or confirms an extracted value. */

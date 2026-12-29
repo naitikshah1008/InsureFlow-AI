@@ -3,22 +3,24 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTransition } from "react";
+import { can, type Permission, type Role } from "@/domain/auth";
 import { resetDemoAction } from "@/app/actions";
 import { Spinner, cx } from "./ui";
 
-const LINKS = [
-  { href: "/underwriting", label: "Underwriting queue", short: "Queue" },
-  { href: "/apply", label: "Applicant portal", short: "Apply" },
+const LINKS: { href: string; label: string; short: string; needs: Permission }[] = [
+  { href: "/underwriting", label: "Underwriting queue", short: "Queue", needs: "review" },
+  { href: "/apply", label: "Applicant portal", short: "Apply", needs: "submit" },
 ];
 
-export function ActiveNavLinks() {
-  return <NavLinks pathname={usePathname()} />;
+export function ActiveNavLinks({ role }: { role: Role | null }) {
+  return <NavLinks pathname={usePathname()} role={role} />;
 }
 
-export function NavLinks({ pathname }: { pathname: string }) {
+/** Signed-out visitors see every link; each one leads to sign-in. */
+function NavLinks({ pathname, role }: { pathname: string; role: Role | null }) {
   return (
     <nav className="flex items-center gap-1 text-sm">
-      {LINKS.map((l) => {
+      {LINKS.filter((l) => !role || can({ role }, l.needs)).map((l) => {
         const active = pathname.startsWith(l.href);
         return (
           <Link
@@ -45,7 +47,12 @@ export function ResetDemoButton() {
       type="button"
       disabled={pending}
       onClick={() => {
-        if (confirm("Reset all demo data back to the five sample submissions?")) start(() => resetDemoAction());
+        if (confirm("Reset all demo data back to the five sample submissions?")) {
+          start(async () => {
+            const result = await resetDemoAction();
+            if (result && !result.ok) alert(result.error);
+          });
+        }
       }}
       className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-50"
     >

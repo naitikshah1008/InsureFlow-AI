@@ -1,10 +1,10 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { gt, sql } from "drizzle-orm";
 import { CURRENT_RATING_VERSION, SEED_RATING_TABLES } from "@/domain/rating";
 import { getDb, schema } from "@/db";
 import { renderPacketPdf } from "@/lib/pdf";
 import { SAMPLES } from "@/lib/samples";
-import { createSubmission, processSubmission } from "./workflow";
+import { ConflictError, createSubmission, processSubmission } from "./workflow";
 
 const globalForSeed = globalThis as unknown as { __insureflowSeed?: Promise<void> };
 
@@ -24,8 +24,17 @@ export function ensureSeeded(): Promise<void> {
   return globalForSeed.__insureflowSeed;
 }
 
+const RESET_COOLDOWN_MS = 60_000;
+
 export async function resetDemo() {
   const db = await getDb();
+  // Re-seeding runs the AI on every sample, so don't allow it back to back.
+  const [recent] = await db
+    .select({ v: schema.ratingTables.version })
+    .from(schema.ratingTables)
+    .where(gt(schema.ratingTables.createdAt, new Date(Date.now() - RESET_COOLDOWN_MS)))
+    .limit(1);
+  if (recent) throw new ConflictError("The demo was reset less than a minute ago. Please wait and try again.");
   await db.execute(sql`truncate table submissions, rating_tables restart identity cascade`);
   await db.execute(sql`alter sequence submission_reference_seq restart with 1001`);
   await db.execute(sql`alter sequence quote_number_seq restart with 1`);

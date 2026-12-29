@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { STATUSES, type Status } from "@/domain/workflow";
 import { cx } from "@/components/ui";
+import { requirePage } from "@/server/auth";
 import { getQueueStats, listSubmissions } from "@/server/queries";
 import { QueueTable } from "./queue-table";
 
@@ -29,6 +30,7 @@ export default function UnderwritingPage({ searchParams }: PageProps<"/underwrit
 }
 
 async function Queue({ searchParams }: { searchParams: PageProps<"/underwriting">["searchParams"] }) {
+  await requirePage("review", "/underwriting");
   const sp = await searchParams;
   const raw = typeof sp.status === "string" ? sp.status : "needs_review";
   const filter: Status | "all" = raw === "all" || (STATUSES as readonly string[]).includes(raw) ? (raw as Status | "all") : "needs_review";
