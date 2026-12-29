@@ -30,9 +30,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col">
         <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur">
           <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-3 px-4 sm:gap-6 sm:px-5">
-            <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+            <Link href="/" aria-label="InsureFlow home" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
               <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white">IF</span>
-              InsureFlow
+              <span className="hidden sm:inline">InsureFlow</span>
             </Link>
             <Suspense>
               <HeaderNav />

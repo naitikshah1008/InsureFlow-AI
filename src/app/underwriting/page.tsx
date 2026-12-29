@@ -4,6 +4,7 @@ import { STATUSES, type Status } from "@/domain/workflow";
 import { cx } from "@/components/ui";
 import { requirePage } from "@/server/auth";
 import { getQueueStats, listSubmissions } from "@/server/queries";
+import { sweep } from "@/server/worker";
 import { QueueTable } from "./queue-table";
 
 const TABS: { key: Status | "all"; label: string }[] = [
@@ -31,6 +32,7 @@ export default function UnderwritingPage({ searchParams }: PageProps<"/underwrit
 
 async function Queue({ searchParams }: { searchParams: PageProps<"/underwriting">["searchParams"] }) {
   await requirePage("review", "/underwriting");
+  sweep();
   const sp = await searchParams;
   const raw = typeof sp.status === "string" ? sp.status : "needs_review";
   const filter: Status | "all" = raw === "all" || (STATUSES as readonly string[]).includes(raw) ? (raw as Status | "all") : "needs_review";

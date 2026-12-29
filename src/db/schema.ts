@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { Role } from "@/domain/auth";
 import type { Coverage, ExtractedField, FactKey } from "@/domain/application";
+import type { JobKind, JobStatus } from "@/domain/jobs";
 import type { RatingResult, RatingTable } from "@/domain/rating";
 import type { RulesResult } from "@/domain/rules";
 import type { Status } from "@/domain/workflow";
@@ -181,6 +182,33 @@ export const emailOutbox = pgTable("email_outbox", {
   createdAt: createdAt(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
 }, (t) => [index("email_outbox_submission_idx").on(t.submissionId, t.status)]);
+
+/**
+ * Durable work queue. A job is inserted in the same transaction as the change
+ * that needs it, so neither can exist without the other.
+ */
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").$type<JobKind>().notNull(),
+    submissionId: uuid("submission_id")
+      .notNull()
+      .references(() => submissions.id, { onDelete: "cascade" }),
+    status: text("status").$type<JobStatus>().notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Not before this time; pushed into the future for a retry. */
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Set by each claim. A worker may only finish a job whose token it still holds. */
+    lockToken: uuid("lock_token"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("jobs_submission_kind_idx").on(t.submissionId, t.kind), index("jobs_status_run_at_idx").on(t.status, t.runAt)],
+);
 
 export const submissionRefSeq = pgSequence("submission_reference_seq", { startWith: 1001 });
 export const quoteNumberSeq = pgSequence("quote_number_seq", { startWith: 1 });

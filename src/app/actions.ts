@@ -9,6 +9,7 @@ import { InvalidTransitionError } from "@/domain/workflow";
 import type { Permission, User } from "@/domain/auth";
 import { AuthError, authorize } from "@/server/auth";
 import { resetDemo } from "@/server/seed";
+import { retryJob, runJobs } from "@/server/worker";
 import {
   ConflictError,
   RateLimitError,
@@ -16,7 +17,6 @@ import {
   createSubmission,
   declineSubmission,
   overrideFact,
-  processSubmission,
   retrySubmission,
 } from "@/server/workflow";
 
@@ -76,8 +76,9 @@ export async function submitApplication(_prev: SubmitState, formData: FormData):
     throw err;
   }
   const { id, created } = result;
-  // Respond immediately; extraction and underwriting run after the response.
-  if (created) after(() => processSubmission(id));
+  // Respond immediately and start the job after the response. If this server
+  // stops first, the job is still in the queue for the next worker.
+  if (created) after(() => runJobs({ submissionId: id, waitForRetries: true }));
   redirect(`/apply/${id}`);
 }
 
@@ -99,6 +100,12 @@ export async function retryAction(id: string): Promise<ActionResult> {
   return run("review", (user) => retrySubmission(id, user.name), id);
 }
 
+export async function retryJobAction(jobId: string): Promise<ActionResult> {
+  const result = await run("review", (user) => retryJob(jobId, user.name));
+  revalidatePath("/jobs");
+  return result;
+}
+
 export async function resetDemoAction(): Promise<ActionResult> {
   const result = await run("reset", () => resetDemo());
   if (!result.ok) return result;
@@ -111,6 +118,8 @@ async function run(permission: Permission, fn: (user: User) => Promise<unknown>,
   try {
     await fn(await authorize(permission));
     if (id) {
+      // Start the emails or retry this command queued.
+      await runJobs({ submissionId: id });
       revalidatePath(`/underwriting/${id}`);
       revalidatePath("/underwriting");
       revalidatePath(`/apply/${id}`);

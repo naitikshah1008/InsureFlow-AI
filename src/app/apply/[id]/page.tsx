@@ -3,13 +3,14 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { COVERAGE_LABELS } from "@/domain/application";
 import type { Status } from "@/domain/workflow";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { Card, Spinner, button, cx } from "@/components/ui";
 import { formatUsd } from "@/lib/format";
 import { can } from "@/domain/auth";
 import { signInAsAction } from "@/app/login/actions";
 import { demoLoginEnabled, getUser } from "@/server/auth";
 import { getSubmissionDetail } from "@/server/queries";
-import { AutoRefresh } from "./auto-refresh";
+import { sweep } from "@/server/worker";
 
 export default function ApplicationStatusPage({ params }: PageProps<"/apply/[id]">) {
   return (
@@ -48,6 +49,7 @@ async function StatusView({ params }: { params: PageProps<"/apply/[id]">["params
   if (!user) redirect(`/login?next=/apply/${id}`);
   const detail = await getSubmissionDetail(id);
   if (!detail) notFound();
+  sweep();
   const { submission: s, quote } = detail;
   const current = stepIndex(s.status);
   const working = s.status === "received" || s.status === "processing";

@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { Card, StatusBadge } from "@/components/ui";
 import { SAMPLES } from "@/lib/samples";
 import { requirePage } from "@/server/auth";
-import { listMySubmissions } from "@/server/queries";
+import { listMySubmissions, listQueuedSamples } from "@/server/queries";
 import { ApplyForm, type SampleOption } from "./apply-form";
 
 export default function ApplyPage() {
@@ -23,10 +23,10 @@ export default function ApplyPage() {
 
 async function Portal() {
   await requirePage("submit", "/apply");
-  const mine = await listMySubmissions();
+  const [mine, queued] = await Promise.all([listMySubmissions(), listQueuedSamples(SAMPLES.map((s) => s.slug))]);
   const samples: SampleOption[] = SAMPLES.map((s) => ({
     slug: s.slug,
-    seeded: s.seed,
+    inQueue: queued.has(s.slug),
     form: s.form,
   }));
   return (

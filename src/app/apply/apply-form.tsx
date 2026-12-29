@@ -8,7 +8,7 @@ import { formatCompactUsd, formatUsd } from "@/lib/format";
 
 export type SampleOption = {
   slug: string;
-  seeded: boolean;
+  inQueue: boolean;
   form: {
     companyName: string;
     website: string;
@@ -179,10 +179,10 @@ export function ApplyForm({ samples }: { samples: SampleOption[] }) {
                   <p className="truncate text-sm font-medium text-zinc-800">{s.form.companyName}</p>
                   <p className="text-[11px] text-zinc-400">
                     {s.form.coverages.map((c) => (c === "tech_eo" ? "E&O" : "Cyber")).join(" + ")} · {formatCompactUsd(s.form.limit)}
-                    {s.seeded && <> · <a href={`/samples/${s.slug}.pdf`} target="_blank" rel="noreferrer" className="hover:underline">PDF</a></>}
+                    {s.inQueue && <> · <a href={`/samples/${s.slug}.pdf`} target="_blank" rel="noreferrer" className="hover:underline">PDF</a></>}
                   </p>
                 </div>
-                {s.seeded ? (
+                {s.inQueue ? (
                   <Badge>in queue</Badge>
                 ) : (
                   <button type="button" onClick={() => loadSample(s)} className={button.secondary} disabled={loadingSample === s.slug}>

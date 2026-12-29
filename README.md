@@ -46,6 +46,18 @@ Only the sign-in step is simplified. Permissions live in one table (`src/domain/
 
 Because the accounts are public, new applications are capped at 30 an hour and the demo can be reset at most once a minute. Everyone using the demo shares the same accounts, so two people signed in as the applicant see each other's test applications.
 
+## Background jobs
+
+Reading a document and sending an email are slow and can fail, so they run from a job queue in Postgres (`src/server/queue.ts`, `src/server/worker.ts`). `/jobs` shows what is waiting, running and failed.
+
+- **Nothing is lost.** The job is inserted in the same transaction as the application (or the quote email), so neither can exist without the other.
+- **Temporary failures are retried** after 5 and then 30 seconds, up to 3 attempts. The applicant keeps seeing "under review" meanwhile. Failures a retry can't fix, like a damaged PDF, stop at once.
+- **A crash is recovered.** A worker holds a job for at most 3 minutes. If the server dies, the job is picked up again; a job that keeps killing its worker is stopped after 3 attempts.
+- **A job may run twice but only counts once.** Workers claim jobs with `FOR UPDATE SKIP LOCKED`, each claim gets a new token, and the final write locks the submission and checks it is still undecided.
+- **People handle the rest.** Failed jobs can be retried from `/jobs` or the review screen, and every failure and retry is in the audit log.
+
+There is no always-on worker, because the app is serverless. Jobs are started by the request that queued them, by anyone viewing a page, and by a scheduled call to `/api/jobs/run`. The bundled Vercel cron runs daily and needs `CRON_SECRET`; so if a server dies while nobody is on the site, recovery waits for the next visit or that run. At higher volume I'd move to a dedicated worker with a managed queue such as SQS.
+
 ## Architecture
 
 One Next.js app (TypeScript, App Router) with four outside services:
@@ -80,6 +92,7 @@ scripts/         build-time database setup, sample PDF generation
 | `rating_tables` | Versioned rating plans (`v1.1`, `v1.2`) |
 | `quotes` | Premium, itemized breakdown, rating version, input snapshot, PDF. `UNIQUE(submission_id)` |
 | `audit_events` | Append-only log of every action, by system, AI, applicant or underwriter |
+| `jobs` | Background work: status, attempts, next run time, lease and last error |
 | `email_outbox` | Emails written in the same transaction as the decision, delivered after commit |
 
 ## Design decisions
@@ -108,6 +121,7 @@ Optional configuration lives in `.env.local` (see `.env.example`):
 | `OPENAI_API_KEY` | A deterministic heuristic extractor runs instead of the LLM |
 | `DATABASE_URL` | Embedded PGlite is used |
 | `RESEND_API_KEY` | Emails are recorded in the outbox as `logged` instead of sent |
+| `CRON_SECRET` | The scheduled `/api/jobs/run` endpoint is off; jobs still run on submit and on page views |
 | `DEMO_LOGIN` | Demo accounts are on. Set it to `off` to disable them |
 
 ## Demo script (about 2 minutes)
@@ -126,7 +140,7 @@ The live demo runs on Vercel with Supabase Postgres.
 - `npm run build` runs `scripts/setup-db.ts` first: it applies migrations and seeds the demo data once per deploy, so concurrent serverless instances never race to migrate.
 - The app connects through Supabase's transaction pooler (port 6543) with prepared statements off, which suits short-lived serverless connections.
 - Row-level security is enabled on every table with no policies, so Supabase's public Data API can't read them. The app connects as the database owner.
-- Extraction runs in `after()`, once the applicant has already been redirected to their status page.
+- Jobs start in `after()`, once the applicant has already been redirected to their status page. The queue, not `after()`, is what guarantees they finish.
 - Each submission sends at most 20 pages (60,000 characters) to the model, which bounds the cost of a large upload.
 
 Environment variables: `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `APP_URL`. `RESEND_API_KEY` is optional; without it, emails are recorded in the outbox instead of sent.
@@ -134,7 +148,7 @@ Environment variables: `DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `APP_UR
 ## Tests
 
 ```bash
-npm test         # rules, rating, state machine, extraction, citations, confidence caps, permissions
+npm test         # rules, rating, state machine, extraction, citations, confidence caps, permissions, job queue
 npm run typecheck
 npm run lint
 ```
@@ -142,7 +156,6 @@ npm run lint
 ## Next steps
 
 - Bind and issue: a policy number, declarations page and a self-serve certificate of insurance (COI) in the applicant portal
-- Background queue (pg-boss) for extraction retries instead of `after()`
 - An extraction eval set with per-field accuracy tracked over time
 - Single sign-on in place of the demo accounts; S3 for documents
-- Recover submissions stuck in `processing` (a sweeper that moves stale ones to `error` for retry)
+- A dedicated worker and managed queue (SQS) once volume outgrows the Postgres queue

@@ -4,13 +4,14 @@ import { CURRENT_RATING_VERSION, SEED_RATING_TABLES } from "@/domain/rating";
 import { getDb, schema } from "@/db";
 import { renderPacketPdf } from "@/lib/pdf";
 import { SAMPLES } from "@/lib/samples";
-import { ConflictError, createSubmission, processSubmission } from "./workflow";
+import { runJobs } from "./worker";
+import { ConflictError, createSubmission } from "./workflow";
 
 const globalForSeed = globalThis as unknown as { __insureflowSeed?: Promise<void> };
 
 /**
  * Seed rating tables and demo submissions on first run. Safe if two
- * instances race: inserts are idempotent and processing is compare-and-set.
+ * instances race: inserts are idempotent and each job is claimed by one worker.
  */
 export function ensureSeeded(): Promise<void> {
   globalForSeed.__insureflowSeed ??= (async () => {
@@ -24,6 +25,9 @@ export function ensureSeeded(): Promise<void> {
   return globalForSeed.__insureflowSeed;
 }
 
+/** Marks a submission as one of the demo samples. */
+export const seedKey = (slug: string) => `seed-${slug}`;
+
 const RESET_COOLDOWN_MS = 60_000;
 
 export async function resetDemo() {
@@ -35,37 +39,57 @@ export async function resetDemo() {
     .where(gt(schema.ratingTables.createdAt, new Date(Date.now() - RESET_COOLDOWN_MS)))
     .limit(1);
   if (recent) throw new ConflictError("The demo was reset less than a minute ago. Please wait and try again.");
-  await db.execute(sql`truncate table submissions, rating_tables restart identity cascade`);
-  await db.execute(sql`alter sequence submission_reference_seq restart with 1001`);
-  await db.execute(sql`alter sequence quote_number_seq restart with 1`);
-  await seed();
+  await seed({ wipe: true });
 }
 
-async function seed() {
+/**
+ * Everything is written in one transaction, so a failure part-way leaves the
+ * previous data (or an empty database that will be seeded again), never half.
+ */
+async function seed({ wipe = false } = {}) {
   const db = await getDb();
-  await db.insert(schema.ratingTables).values(
-    SEED_RATING_TABLES.map((t) => ({
-      version: t.version,
-      effectiveDate: t.effective_date,
-      isCurrent: t.version === CURRENT_RATING_VERSION,
-      table: t,
-    })),
-  ).onConflictDoNothing();
-  // Create in order (so references are SUB-1001…1005), then process in
-  // parallel: extraction is the slow part, and each run is independent.
-  const ids: string[] = [];
-  for (const sample of SAMPLES.filter((s) => s.seed)) {
-    const bytes = await renderPacketPdf(sample.form.companyName, sample.pages);
-    const { id } = await createSubmission({
-      idempotencyKey: `seed-${sample.slug}`,
-      companyName: sample.form.companyName,
-      website: sample.form.website,
-      contactName: sample.form.contactName,
-      contactEmail: sample.form.contactEmail,
-      request: { coverages: sample.form.coverages, limit: sample.form.limit, retention: sample.form.retention },
-      file: { filename: `${sample.slug}-submission.pdf`, contentType: "application/pdf", bytes },
-    });
-    ids.push(id);
-  }
-  await Promise.all(ids.map((id) => processSubmission(id)));
+  const samples = SAMPLES.filter((s) => s.seed);
+  // Slow, so done before the transaction takes any locks.
+  const pdfs = await Promise.all(samples.map((s) => renderPacketPdf(s.form.companyName, s.pages)));
+
+  const ids = await db.transaction(async (tx) => {
+    if (wipe) {
+      await tx.execute(sql`truncate table submissions, rating_tables restart identity cascade`);
+      await tx.execute(sql`alter sequence submission_reference_seq restart with 1001`);
+      await tx.execute(sql`alter sequence quote_number_seq restart with 1`);
+    }
+    await tx
+      .insert(schema.ratingTables)
+      .values(
+        SEED_RATING_TABLES.map((t) => ({
+          version: t.version,
+          effectiveDate: t.effective_date,
+          isCurrent: t.version === CURRENT_RATING_VERSION,
+          table: t,
+        })),
+      )
+      .onConflictDoNothing();
+    // In order, so references are SUB-1001…1005.
+    const created: string[] = [];
+    for (const [i, sample] of samples.entries()) {
+      const { form, slug } = sample;
+      const { id } = await createSubmission(
+        {
+          idempotencyKey: seedKey(slug),
+          companyName: form.companyName,
+          website: form.website,
+          contactName: form.contactName,
+          contactEmail: form.contactEmail,
+          request: { coverages: form.coverages, limit: form.limit, retention: form.retention },
+          file: { filename: `${slug}-submission.pdf`, contentType: "application/pdf", bytes: pdfs[i] },
+        },
+        tx,
+      );
+      created.push(id);
+    }
+    return created;
+  });
+
+  // Extraction is the slow part and each run is independent, so in parallel.
+  await Promise.all(ids.map((submissionId) => runJobs({ submissionId })));
 }
