@@ -5,10 +5,10 @@ import { getDb, schema } from "@/db";
 import type { Status } from "@/domain/workflow";
 import { canViewSubmission } from "@/domain/auth";
 import { authorize, getUser } from "./auth";
-import { ensureSeeded } from "./seed";
+import { ensureSeeded, seedKey } from "./seed";
 import { effectiveFacts, getCurrentRatingTable, requestOf } from "./workflow";
 
-const { submissions, documents, extractions, quotes, auditEvents, emailOutbox } = schema;
+const { submissions, documents, extractions, quotes, auditEvents, emailOutbox, jobs } = schema;
 
 /**
  * Every read checks the signed-in user here, next to the data, so a page or
@@ -49,6 +49,19 @@ export async function listMySubmissions() {
     .where(eq(submissions.createdBy, user.id))
     .orderBy(desc(submissions.createdAt))
     .limit(10);
+}
+
+/** Which of these demo samples are really in the underwriting queue. */
+export async function listQueuedSamples(slugs: string[]): Promise<Set<string>> {
+  await authorize("submit");
+  await ensureSeeded();
+  const db = await getDb();
+  const rows = await db
+    .select({ key: submissions.idempotencyKey })
+    .from(submissions)
+    .where(inArray(submissions.idempotencyKey, slugs.map(seedKey)));
+  const found = new Set(rows.map((r) => r.key));
+  return new Set(slugs.filter((slug) => found.has(seedKey(slug))));
 }
 
 export async function getQueueStats() {
@@ -146,3 +159,48 @@ export async function getQuoteFile(id: string) {
     .limit(1);
   return q && canViewSubmission(user, q) ? q : null;
 }
+
+/** Queue health: what is waiting, running and failing, and how long runs take. */
+export async function getJobStats() {
+  await connection();
+  await authorize("review");
+  const db = await getDb();
+  const [row] = await db
+    .select({
+      waiting: sql<number>`count(*) filter (where ${jobs.status} = 'queued')::int`,
+      running: sql<number>`count(*) filter (where ${jobs.status} = 'running')::int`,
+      failed: sql<number>`count(*) filter (where ${jobs.status} = 'failed')::int`,
+      oldestDueSeconds: sql<number | null>`extract(epoch from now() - min(${jobs.runAt}) filter (where ${jobs.status} = 'queued' and ${jobs.runAt} <= now()))::float`,
+      typicalSeconds: sql<
+        number | null
+      >`(percentile_cont(0.5) within group (order by extract(epoch from ${jobs.finishedAt} - ${jobs.startedAt})) filter (where ${jobs.status} = 'done' and ${jobs.kind} = 'process_submission'))::float`,
+    })
+    .from(jobs);
+  return row;
+}
+
+export async function listJobs() {
+  await connection();
+  await authorize("review");
+  const db = await getDb();
+  return db
+    .select({
+      id: jobs.id,
+      kind: jobs.kind,
+      status: jobs.status,
+      attempts: jobs.attempts,
+      lastError: jobs.lastError,
+      submissionId: jobs.submissionId,
+      reference: submissions.reference,
+      companyName: submissions.companyName,
+      seconds: sql<number | null>`extract(epoch from (case when ${jobs.status} = 'running' then now() else ${jobs.finishedAt} end) - ${jobs.startedAt})::float`,
+      retryIn: sql<number>`extract(epoch from ${jobs.runAt} - now())::float`,
+      stalled: sql<boolean>`${jobs.status} = 'running' and ${jobs.leaseUntil} < now()`,
+    })
+    .from(jobs)
+    .innerJoin(submissions, eq(submissions.id, jobs.submissionId))
+    .orderBy(sql`case ${jobs.status} when 'failed' then 0 when 'running' then 1 when 'queued' then 2 else 3 end`, desc(jobs.createdAt))
+    .limit(50);
+}
+
+export type JobRow = Awaited<ReturnType<typeof listJobs>>[number];

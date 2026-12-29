@@ -188,3 +188,36 @@ it("lets an admin reset the demo without signing anyone out", async () => {
   expect(rows.every((r) => r.key.startsWith("seed-"))).toBe(true);
   expect((await auth.getUser())?.role).toBe("admin");
 }, 30_000);
+
+it("keeps the old data when a reset fails part-way", async () => {
+  const { resetDemo } = await import("./seed");
+  const snapshot = () => db.select({ id: schema.submissions.id, reference: schema.submissions.reference }).from(schema.submissions).orderBy(schema.submissions.reference);
+  await signIn("applicant");
+  await submit("existing");
+  const before = await snapshot();
+  expect(before).toHaveLength(1);
+  const aged = new Date(Date.now() - 120_000);
+  await db.update(schema.ratingTables).set({ createdAt: aged });
+  // As when a server runs new code against a database without the jobs table.
+  await db.execute("alter table jobs rename to jobs_missing");
+  try {
+    await expect(resetDemo()).rejects.toThrow();
+  } finally {
+    await db.execute("alter table jobs_missing rename to jobs");
+  }
+  expect(await snapshot()).toEqual(before);
+  expect((await db.select().from(schema.ratingTables))[0].createdAt).toEqual(aged); // so it can be retried at once
+  await resetDemo();
+  const after = await snapshot();
+  expect(after.map((s) => s.reference)).toEqual(["SUB-1001", "SUB-1002", "SUB-1003", "SUB-1004", "SUB-1005"]);
+  expect(after.some((s) => s.id === before[0].id)).toBe(false);
+}, 30_000);
+
+it("marks a sample as in the queue only while it is in the database", async () => {
+  await db.update(schema.ratingTables).set({ createdAt: new Date(Date.now() - 120_000) });
+  await (await import("./seed")).resetDemo();
+  await signIn("applicant");
+  expect(await queries.listQueuedSamples(["ledgerline", "parcelpath", "northpine"])).toEqual(new Set(["ledgerline", "parcelpath"]));
+  await db.delete(schema.submissions).where(eq(schema.submissions.idempotencyKey, "seed-ledgerline"));
+  expect(await queries.listQueuedSamples(["ledgerline", "parcelpath", "northpine"])).toEqual(new Set(["parcelpath"]));
+}, 30_000);

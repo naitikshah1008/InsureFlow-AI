@@ -99,6 +99,8 @@ async function llmExtract(pages: string[]): Promise<ExtractionResult> {
         prompt,
         output: Output.object({ schema: llmSchema }),
         maxRetries: 2,
+        // A hung call must fail well before the job's lease runs out.
+        abortSignal: AbortSignal.timeout(45_000),
       });
       const fields = FACT_KEYS.map((key): ExtractedField => {
         const raw = output[key];

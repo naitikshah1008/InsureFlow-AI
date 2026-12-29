@@ -15,6 +15,7 @@ import {
   type ApplicationFacts,
   type FactKey,
 } from "@/domain/application";
+import { JOB_LABELS, type JobKind } from "@/domain/jobs";
 import { rate, type RatingResult } from "@/domain/rating";
 import { LOW_CONFIDENCE_THRESHOLD, evaluateRules, type RulesResult } from "@/domain/rules";
 import { approveAction, declineAction, overrideFactAction, retryAction } from "@/app/actions";
@@ -518,7 +519,9 @@ const ACTION_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
     `Rules: ${String(d.decision).replace("_", "-")}${(d.reasons as string[])?.length ? ` · ${(d.reasons as string[]).join(", ")}` : ""}`,
   field_overridden: (d) =>
     `Changed ${FACT_LABELS[d.field as FactKey] ?? d.field}: ${formatFact(d.field as FactKey, d.before as FactValue)} → ${formatFact(d.field as FactKey, d.after as FactValue)}`,
-  retried: () => "Retried processing",
+  retried: () => "Asked for a retry",
+  job_failed: (d) =>
+    `${JOB_LABELS[d.job as JobKind]}: attempt ${d.attempt} failed${d.retry_in == null ? ", no more retries" : `, retrying in ${d.retry_in}s`} · ${d.error}`,
   quote_issued: (d) => `Issued quote ${d.quote_number} for ${formatUsd(d.premium as number)} (plan ${d.rating_version})`,
 };
 

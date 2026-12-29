@@ -9,6 +9,7 @@ import { Spinner, cx } from "./ui";
 
 const LINKS: { href: string; label: string; short: string; needs: Permission }[] = [
   { href: "/underwriting", label: "Underwriting queue", short: "Queue", needs: "review" },
+  { href: "/jobs", label: "Jobs", short: "Jobs", needs: "review" },
   { href: "/apply", label: "Applicant portal", short: "Apply", needs: "submit" },
 ];
 
@@ -16,11 +17,11 @@ export function ActiveNavLinks({ role }: { role: Role | null }) {
   return <NavLinks pathname={usePathname()} role={role} />;
 }
 
-/** Signed-out visitors see every link; each one leads to sign-in. */
+/** Signed-out visitors see the two main links; each one leads to sign-in. */
 function NavLinks({ pathname, role }: { pathname: string; role: Role | null }) {
   return (
     <nav className="flex items-center gap-1 text-sm">
-      {LINKS.filter((l) => !role || can({ role }, l.needs)).map((l) => {
+      {LINKS.filter((l) => (role ? can({ role }, l.needs) : l.href !== "/jobs")).map((l) => {
         const active = pathname.startsWith(l.href);
         return (
           <Link

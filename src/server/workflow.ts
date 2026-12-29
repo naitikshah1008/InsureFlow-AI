@@ -7,6 +7,7 @@ import {
   type CoverageRequest,
   type FactKey,
 } from "@/domain/application";
+import { PermanentError } from "@/domain/jobs";
 import { rate, ratingTableSchema, type RatingResult, type RatingTable } from "@/domain/rating";
 import { evaluateRules, type RulesResult } from "@/domain/rules";
 import { assertTransition, type Status } from "@/domain/workflow";
@@ -14,7 +15,8 @@ import { getDb, schema, type Db } from "@/db";
 import { formatUsd, normalizeDomain } from "@/lib/format";
 import { renderQuotePdf } from "@/lib/pdf";
 import { extractFacts, pdfToPages } from "./extraction";
-import { deliverEmails, queueEmail } from "./email";
+import { queueEmail } from "./email";
+import { enqueue } from "./queue";
 import { screenCompany } from "./screening";
 
 const { submissions, documents, extractions, ratingTables, quotes, auditEvents } = schema;
@@ -154,8 +156,8 @@ export type NewSubmission = {
 };
 
 /** Idempotent: the same idempotency key always returns the same submission. */
-export async function createSubmission(input: NewSubmission): Promise<{ id: string; created: boolean }> {
-  const db = await getDb();
+export async function createSubmission(input: NewSubmission, conn?: Conn): Promise<{ id: string; created: boolean }> {
+  const db = conn ?? (await getDb());
   const [existing] = await db
     .select({ id: submissions.id })
     .from(submissions)
@@ -207,95 +209,111 @@ export async function createSubmission(input: NewSubmission): Promise<{ id: stri
       to: "received",
       details: { coverages: input.request.coverages, limit: input.request.limit, retention: input.request.retention, document: input.file.filename },
     });
+    await enqueue(tx, "process_submission", s.id);
     return { id: s.id, created: true };
   });
 }
 
 /**
  * The automated pipeline: extract → validate/enrich → rules → rating →
- * auto-quote, refer, or decline. Safe to retry from `received` or `error`.
+ * auto-quote, refer, or decline. Run by the job queue (see worker.ts), which
+ * retries it if it throws. A submission already in `processing` is resumed:
+ * that means an earlier worker died part-way.
  */
 export async function processSubmission(id: string): Promise<void> {
   const db = await getDb();
   const s0 = await loadSubmission(db, id);
-  if (s0.status !== "received" && s0.status !== "error") return; // already handled
-  if (!(await transition(db, id, s0.status, "processing", SYSTEM, { errorMessage: null }))) return;
-
-  try {
-    const [doc] = await db.select().from(documents).where(eq(documents.submissionId, id)).limit(1);
-    if (!doc) throw new Error("Submission has no document");
-
-    const pages = doc.pages ?? (await pdfToPages(doc.content));
-    if (!doc.pages) await db.update(documents).set({ pages }).where(eq(documents.id, doc.id));
-    if (pages.join("").trim().length < 20) throw new Error("Could not read any text from the PDF (is it a scan?)");
-
-    const started = Date.now();
-    const extraction = await extractFacts(pages);
-    const screening = await screenCompany(s0.companyName);
-
-    await db.transaction(async (tx) => {
-      await tx.delete(extractions).where(eq(extractions.submissionId, id));
-      await tx.insert(extractions).values(
-        extraction.fields.map((f) => ({
-          submissionId: id,
-          field: f.key,
-          aiValue: f.value,
-          confidence: f.confidence,
-          source: f.source,
-          page: f.page,
-        })),
-      );
-      await audit(tx, {
-        submissionId: id,
-        actor: AI,
-        action: "extracted",
-        details: {
-          extractor: extraction.extractor,
-          ms: Date.now() - started,
-          fields: Object.fromEntries(extraction.fields.map((f) => [f.key, { value: f.value, confidence: f.confidence }])),
-        },
-      });
-      await audit(tx, {
-        submissionId: id,
-        actor: SYSTEM,
-        action: "screened",
-        details: { provider: screening.provider, hit: screening.hit, attempts: screening.attempts },
-      });
-
-      const s = await loadSubmission(tx, id);
-      const { facts, rules, rating } = await evaluate(tx, s, { sanctionsHit: screening.hit });
-      await tx.update(submissions).set({ rules, rating, extractor: extraction.extractor }).where(eq(submissions.id, id));
-      await audit(tx, {
-        submissionId: id,
-        actor: SYSTEM,
-        action: "rules_evaluated",
-        details: { decision: rules.decision, reasons: rules.reasons.map((r) => r.code), rating_version: rating.version, premium: rating.ok ? rating.total : null },
-      });
-
-      if (rules.decision === "auto_quote" && rating.ok) {
-        await transition(tx, id, "processing", "quoted", SYSTEM, { decidedBy: SYSTEM, decidedAt: new Date() }, { reason: "straight-through" });
-        await issueQuote(tx, { ...s, status: "quoted" }, facts, rating, SYSTEM);
-      } else if (rules.decision === "decline") {
-        await transition(tx, id, "processing", "declined", SYSTEM, { decidedBy: SYSTEM, decidedAt: new Date() }, { reasons: rules.reasons.map((r) => r.code) });
-        await queueDeclineEmail(tx, s, rules);
-      } else {
-        await transition(tx, id, "processing", "needs_review", SYSTEM);
-      }
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    await transition(db, id, "processing", "error", SYSTEM, { errorMessage: message }, { error: message });
+  if (s0.status === "received" || s0.status === "error") {
+    await transition(db, id, s0.status, "processing", SYSTEM, { errorMessage: null });
+  } else if (s0.status !== "processing") {
+    return; // already decided
   }
-  await deliverEmails(id);
+
+  const [doc] = await db.select().from(documents).where(eq(documents.submissionId, id)).limit(1);
+  if (!doc) throw new PermanentError("Submission has no document");
+
+  const pages = doc.pages ?? (await pdfToPages(doc.content).catch((err) => {
+    throw new PermanentError(`Could not open the PDF (it may be damaged): ${err instanceof Error ? err.message : err}`);
+  }));
+  if (!doc.pages) await db.update(documents).set({ pages }).where(eq(documents.id, doc.id));
+  if (pages.join("").trim().length < 20) throw new PermanentError("Could not read any text from the PDF (is it a scan?)");
+
+  const started = Date.now();
+  const extraction = await extractFacts(pages);
+  const screening = await screenCompany(s0.companyName);
+
+  await db.transaction(async (tx) => {
+    // If a slow worker and its replacement both get here, the row lock makes
+    // the second wait, see the decision, and stop.
+    const [locked] = await tx.select({ status: submissions.status }).from(submissions).where(eq(submissions.id, id)).for("update");
+    if (locked?.status !== "processing") return;
+
+    await tx.delete(extractions).where(eq(extractions.submissionId, id));
+    await tx.insert(extractions).values(
+      extraction.fields.map((f) => ({
+        submissionId: id,
+        field: f.key,
+        aiValue: f.value,
+        confidence: f.confidence,
+        source: f.source,
+        page: f.page,
+      })),
+    );
+    await audit(tx, {
+      submissionId: id,
+      actor: AI,
+      action: "extracted",
+      details: {
+        extractor: extraction.extractor,
+        ms: Date.now() - started,
+        fields: Object.fromEntries(extraction.fields.map((f) => [f.key, { value: f.value, confidence: f.confidence }])),
+      },
+    });
+    await audit(tx, {
+      submissionId: id,
+      actor: SYSTEM,
+      action: "screened",
+      details: { provider: screening.provider, hit: screening.hit, attempts: screening.attempts },
+    });
+
+    const s = await loadSubmission(tx, id);
+    const { facts, rules, rating } = await evaluate(tx, s, { sanctionsHit: screening.hit });
+    await tx.update(submissions).set({ rules, rating, extractor: extraction.extractor }).where(eq(submissions.id, id));
+    await audit(tx, {
+      submissionId: id,
+      actor: SYSTEM,
+      action: "rules_evaluated",
+      details: { decision: rules.decision, reasons: rules.reasons.map((r) => r.code), rating_version: rating.version, premium: rating.ok ? rating.total : null },
+    });
+
+    if (rules.decision === "auto_quote" && rating.ok) {
+      await transition(tx, id, "processing", "quoted", SYSTEM, { decidedBy: SYSTEM, decidedAt: new Date() }, { reason: "straight-through" });
+      await issueQuote(tx, { ...s, status: "quoted" }, facts, rating, SYSTEM);
+    } else if (rules.decision === "decline") {
+      await transition(tx, id, "processing", "declined", SYSTEM, { decidedBy: SYSTEM, decidedAt: new Date() }, { reasons: rules.reasons.map((r) => r.code) });
+      await queueDeclineEmail(tx, s, rules);
+    } else {
+      await transition(tx, id, "processing", "needs_review", SYSTEM);
+    }
+  });
 }
 
-/** Re-run the pipeline after a failure, recording who asked for it. */
+/** The queue has given up on this submission: show it as an error to retry. */
+export async function markProcessingFailed(conn: Conn, id: string, message: string) {
+  const s = await loadSubmission(conn, id);
+  if (s.status === "received") await transition(conn, id, "received", "processing", SYSTEM);
+  await transition(conn, id, "processing", "error", SYSTEM, { errorMessage: message }, { error: message });
+}
+
+/** Queue the pipeline again after a failure, recording who asked for it. */
 export async function retrySubmission(id: string, by: string) {
   const db = await getDb();
-  const s = await loadSubmission(db, id);
-  if (s.status !== "error" && s.status !== "received") throw new ConflictError(`Submission is ${s.status}; nothing to retry.`);
-  await audit(db, { submissionId: id, actor: by, action: "retried" });
-  await processSubmission(id);
+  await db.transaction(async (tx) => {
+    const s = await loadSubmission(tx, id);
+    if (s.status !== "error") throw new ConflictError(`Submission is ${s.status}; nothing to retry.`);
+    if (!(await enqueue(tx, "process_submission", id))) throw new ConflictError("A retry is already queued.");
+    await audit(tx, { submissionId: id, actor: by, action: "retried" });
+  });
 }
 
 /** Underwriter corrects or confirms an extracted value. */
@@ -359,7 +377,6 @@ export async function approveSubmission(id: string, by: string, note?: string) {
     if (!moved) throw new ConflictError("Someone else already decided this submission.");
     await issueQuote(tx, s, facts, rating, by);
   });
-  await deliverEmails(id);
 }
 
 export async function declineSubmission(id: string, by: string, reason: string) {
@@ -370,7 +387,6 @@ export async function declineSubmission(id: string, by: string, reason: string) 
     if (!moved) throw new ConflictError("Someone else already decided this submission.");
     await queueDeclineEmail(tx, s, null, reason);
   });
-  await deliverEmails(id);
 }
 
 // ---------------------------------------------------------------------------

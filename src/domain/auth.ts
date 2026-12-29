@@ -44,12 +44,12 @@ export function homeFor(role: Role): string {
 
 /** Only our own pages are valid post-login destinations (no open redirects). */
 export function safeNext(next: unknown): string | null {
-  return typeof next === "string" && /^\/(underwriting|apply)(\/[0-9a-f-]{36})?$/i.test(next) ? next : null;
+  return typeof next === "string" && /^\/(jobs|(underwriting|apply)(\/[0-9a-f-]{36})?)$/i.test(next) ? next : null;
 }
 
 /** Can this role open the page at `path`? Ownership is still checked on load. */
 export function canOpen(role: Role, path: string): boolean {
-  if (path.startsWith("/underwriting")) return can({ role }, "review");
+  if (path.startsWith("/underwriting") || path === "/jobs") return can({ role }, "review");
   if (path === "/apply") return can({ role }, "submit");
   return path.startsWith("/apply/");
 }
